@@ -2,6 +2,7 @@ import Taproot.MuSig2
 import Taproot.MuSig2Security
 import Taproot.MuSig2EUF
 import Taproot.MuSig2EUF.Security
+import Taproot.NestedMuSig2Security
 import Taproot.AOMDL
 import Taproot.AGM
 import Taproot.BIP340Props
@@ -21,7 +22,7 @@ Each holds for **every** choice of the tagged hash functions.
 
 namespace Taproot
 
-open Secp256k1 BIP340 BIP341 DLC MuSig2 MuSig2Security MuSig2EUF AGM
+open Secp256k1 BIP340 BIP341 DLC MuSig2 MuSig2Security MuSig2EUF NestedMuSig2Security AGM
 
 variable {M : Type} (challenge : F → F → M → ZMod n) (nonce : ZMod n → F → M → ZMod n)
 
@@ -225,6 +226,25 @@ theorem secp256k1_musig2_euf_cma_aomdl {M' : Type} [DecidableEq M']
         MuSig2EUF.Probability.badBound qS qS' qH n :=
   MuSig2EUF.Security.euf_cma_aomdl secp256k1 qS qS' qH adv hS hS' hH
 
+/-- Nested Phase B depth-1 honest root win (flat collapse; legacy correctness). -/
+theorem secp256k1_nested_depth1_honest_win (aggCoef : List Point → Point → ZMod n)
+    (nonceCoef : Point → Point → F → M → ZMod n) (secs : List (SecSigner n))
+    (tweaks : List (ZMod n × Bool)) {ctx₀ ctx : KeyAggCtx n Point}
+    (h₀ : keyAgg aggCoef (secs.map fun s => secp256k1.mulG s.sk) = some ctx₀)
+    (h : applyTweaks secp256k1 ctx₀ tweaks = some ctx) (m : M)
+    (hR : aggNonce (secs.map (SecSigner.pub secp256k1))
+      (session secp256k1 nonceCoef challenge ctx
+        (secs.map (SecSigner.pub secp256k1)) 0 m).b 0 ≠ 0) :
+    let sess := session secp256k1 nonceCoef challenge ctx
+      (secs.map (SecSigner.pub secp256k1)) 0 m
+    let psigs := secs.map (partialSign secp256k1 aggCoef ctx
+      (secs.map fun s => secp256k1.mulG s.sk) sess)
+    let sig := partialSigAgg secp256k1 ctx sess psigs
+    NestedMuSig2Security.nestedWin secp256k1 challenge ctx []
+      ⟨m, (secp256k1.x sig.R, sig.s)⟩ :=
+  NestedMuSig2Security.nested_depth1_honest_win secp256k1 aggCoef nonceCoef challenge
+    secs tweaks h₀ h m hR
+
 open OracleComp in
 /-- **BIP340 on secp256k1 is EUF-CMA secure in the random oracle model**,
 assuming key recovery for random public keys is hard: from any forger with
@@ -284,6 +304,7 @@ end Taproot
 #print axioms Taproot.secp256k1_musig2_simulate_sign
 #print axioms Taproot.MuSig2EUF.Security.euf_cma_aomdl
 #print axioms Taproot.secp256k1_musig2_euf_cma_aomdl
+#print axioms Taproot.secp256k1_nested_depth1_honest_win
 #print axioms Taproot.secp256k1_dlc_settle_keyPath
 #print axioms Taproot.secp256k1_euf_cma
 #print axioms Taproot.secp256k1_euf_cma_dlog

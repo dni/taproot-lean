@@ -10,6 +10,7 @@ import Taproot.Secp256k1
 import Taproot.DLC
 import Taproot.DLCNumeric
 import Taproot.MuSig2
+import Taproot.NestedMuSig2
 import Taproot.AOMDL
 import Taproot.AGM
 import Taproot.MuSig2Security
@@ -24,6 +25,7 @@ import Taproot.MuSig2EUF.Bridge
 import Taproot.MuSig2EUF.ProbabilityStep
 import Taproot.MuSig2EUF.Probability
 import Taproot.MuSig2EUF.Security
+import Taproot.NestedMuSig2Security
 import Taproot.BIP350
 import Taproot.BIP350Vectors
 import Taproot.BIP340Vectors
