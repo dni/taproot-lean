@@ -1,4 +1,9 @@
 import Taproot.MuSig2
+import Taproot.MuSig2Security
+import Taproot.MuSig2EUF
+import Taproot.MuSig2EUF.Security
+import Taproot.AOMDL
+import Taproot.AGM
 import Taproot.BIP340Props
 import Taproot.BIP340Security
 import Taproot.BIP340Batch
@@ -16,9 +21,9 @@ Each holds for **every** choice of the tagged hash functions.
 
 namespace Taproot
 
-open Secp256k1 BIP340 BIP341 DLC MuSig2
+open Secp256k1 BIP340 BIP341 DLC MuSig2 MuSig2Security MuSig2EUF AGM
 
-variable {M : Type*} (challenge : F → F → M → ZMod n) (nonce : ZMod n → F → M → ZMod n)
+variable {M : Type} (challenge : F → F → M → ZMod n) (nonce : ZMod n → F → M → ZMod n)
 
 /-- BIP340: every Schnorr signature made with `sk` verifies under `sk`'s public key. -/
 theorem secp256k1_schnorr_correct {sk : ZMod n} {m : M} {pk : F} {sig : F × ZMod n}
@@ -177,6 +182,49 @@ theorem secp256k1_dlc_wrong_outcome {osk : ZMod n} {opk r pk : F} {m m' msg : M}
     verify secp256k1 challenge pk msg (adapt secp256k1 ps s) = false :=
   verify_adapt_wrong_outcome secp256k1 challenge hopk hS hpre hatt hne
 
+/-- MuSig2 EUF scaffolding: ν = 2 AGM modeling lock. -/
+theorem secp256k1_musig2_euf_agm_lock :
+    AGM.nonceCount = 2 ∧ AGM.model = .algebraicGroup :=
+  MuSig2Security.uses_agm_nu_two
+
+/-- Concurrent MuSig2 EUF with one session collapses to sequential win. -/
+theorem secp256k1_musig2_concurrent_one_session {M' : Type}
+    (challenge' : F → F → M' → ZMod n) (ctx : KeyAggCtx n Point) (signed : List M')
+    (f : MuSig2Security.Forge n F M') :
+    MuSig2Security.concurrentWin secp256k1 challenge' ctx signed 1 1 f ↔
+      MuSig2Security.sequentialWin secp256k1 challenge' ctx signed f :=
+  MuSig2Security.concurrent_sessionsUsed_one_iff secp256k1 challenge' ctx signed f
+
+open OracleComp in
+/-- Concurrent MuSig2 EUF → AOMDL: honest partial signatures are AOMDL `DLog`
+answers for the ν = 2 simulation representation. -/
+theorem secp256k1_musig2_simulate_sign (aggCoef : List Point → Point → ZMod n)
+    (ctx : KeyAggCtx n Point) (pks : List Point) (sess : Session n Point)
+    (sec : SecSigner n) :
+    (MuSig2EUF.Reduction.partialSignRep sess (aggCoef pks (secp256k1.mulG sec.sk))
+      (gOf secp256k1 ctx) ctx.gacc (secp256k1.hasEvenY sess.R)).dlog
+      [sec.sk, sec.k₁, sec.k₂] =
+      partialSign secp256k1 aggCoef ctx pks sess sec :=
+  MuSig2EUF.Reduction.simulate_sign_dlog_eq secp256k1 aggCoef ctx pks sess sec
+
+open OracleComp GroupModel.Interaction in
+/-- **MuSig2 (`ν = 2`) on secp256k1 is EUF-CMA secure under interactive `(2 * qS)`-AOMDL**
+in the Algebraic Group Model + Random Oracle Model (Theorem 2 of Nick, Ruffing,
+Seurin, ePrint 2020/1261, pp. 29–35). -/
+theorem secp256k1_musig2_euf_cma_aomdl {M' : Type} [DecidableEq M']
+    (qS qS' qH : ℕ) (adv : MuSig2EUF.AlgebraicEufAdversary n Point M')
+    (hS : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => MuSig2EUF.isSignQuery q = true) qS)
+    (hS' : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => MuSig2EUF.isSignPrimeQuery q = true) qS')
+    (hH : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => MuSig2EUF.isRoQuery q = true) qH) :
+    MuSig2EUF.eufAdvantage secp256k1 adv.toEufAdversary ≤
+      AOMDL.interactiveAdvantage secp256k1
+        (MuSig2EUF.Reduction.agmReduction secp256k1 qS adv) +
+        MuSig2EUF.Probability.badBound qS qS' qH n :=
+  MuSig2EUF.Security.euf_cma_aomdl secp256k1 qS qS' qH adv hS hS' hH
+
 open OracleComp in
 /-- **BIP340 on secp256k1 is EUF-CMA secure in the random oracle model**,
 assuming key recovery for random public keys is hard: from any forger with
@@ -231,6 +279,11 @@ end Taproot
 #print axioms Taproot.secp256k1_adaptor_extract
 #print axioms Taproot.secp256k1_oracle_nonce_reuse
 #print axioms Taproot.secp256k1_musig2_sound
+#print axioms Taproot.secp256k1_musig2_euf_agm_lock
+#print axioms Taproot.secp256k1_musig2_concurrent_one_session
+#print axioms Taproot.secp256k1_musig2_simulate_sign
+#print axioms Taproot.MuSig2EUF.Security.euf_cma_aomdl
+#print axioms Taproot.secp256k1_musig2_euf_cma_aomdl
 #print axioms Taproot.secp256k1_dlc_settle_keyPath
 #print axioms Taproot.secp256k1_euf_cma
 #print axioms Taproot.secp256k1_euf_cma_dlog
