@@ -214,7 +214,7 @@ with `s = k + e·d`, where `k` is `k'` normalized so that `k·G` has an even y
 (as in BIP340 `Sign`). Putting `p` into the commitment makes the Fiat-Shamir
 hash input `(m, (r, p))`: exactly BIP340's challenge inputs `r ‖ p ‖ m`. -/
 noncomputable def sigma :
-    SigmaProtocol (Stmt C) (ZMod n) (X × X) (ZMod n) (ZMod n) (ZMod n)
+    SigmaProtocol ProbComp (Stmt C) (ZMod n) (X × X) (ZMod n) (ZMod n) (ZMod n)
       (fun P w => decide (C.mulG w = P.1)) where
   commit P _ := do
     let k ← $ᵗ (NonzeroScalar n)
@@ -382,6 +382,7 @@ noncomputable def dlogOfKeyRecovery (A : Stmt C → ProbComp (ZMod n)) (Y : Stmt
     ProbComp (ZMod n) :=
   if C.hasEvenY Y.1 then A Y else (fun d => -d) <$> A (negStmt C Y)
 
+omit [DecidableEq X] in
 /-- **Key recovery is exactly as hard as discrete log**: `dlogOfKeyRecovery A`
 solves discrete log with exactly the probability that `A` recovers the key of
 a BIP340 public key. -/
@@ -395,14 +396,14 @@ theorem hardRelationExperiment_eq_dlog (A : Stmt C → ProbComp (ZMod n)) :
   · have hk : C.evenScalar k.1 = k.1 := by simp [Curve.evenScalar, h]
     have hs : (⟨C.mulG (C.evenScalar k.1), C.evenScalar k.1, rfl⟩ : Stmt C) =
         ⟨C.mulG k.1, k.1, rfl⟩ := Subtype.ext (by rw [hk])
-    simp only [h, if_true, hs]
+    simp only [h, ite_true, hs]
     congr 1
     funext w
     simp [hk, C.mulG_injective.eq_iff]
   · have hk : C.evenScalar k.1 = -k.1 := by simp [Curve.evenScalar, h]
     have hs : (⟨C.mulG (C.evenScalar k.1), C.evenScalar k.1, rfl⟩ : Stmt C) =
         negStmt C ⟨C.mulG k.1, k.1, rfl⟩ := Subtype.ext (by simp [negStmt, hk])
-    simp only [h, Bool.false_eq_true, if_false, hs, bind_map_left]
+    simp only [h, Bool.false_eq_true, ite_false, hs, bind_map_left]
     congr 1
     funext w
     simp only [hk, C.mulG_injective.eq_iff, neg_eq_iff_eq_neg]

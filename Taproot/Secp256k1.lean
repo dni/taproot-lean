@@ -1,3 +1,4 @@
+import Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Point
 import Taproot.Curve
 import Taproot.Primes
 

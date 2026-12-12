@@ -1,4 +1,5 @@
-import Mathlib
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.NormNum
 
 /-!
 # BIP350: Bech32m
