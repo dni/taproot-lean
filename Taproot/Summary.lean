@@ -2,6 +2,7 @@ import Taproot.MuSig2
 import Taproot.MuSig2Security
 import Taproot.MuSig2EUF
 import Taproot.MuSig2EUF.Security
+import Taproot.NestedEUF.Security
 import Taproot.NestedMuSig2Security
 import Taproot.AOMDL
 import Taproot.AGM
@@ -226,6 +227,32 @@ theorem secp256k1_musig2_euf_cma_aomdl {M' : Type} [DecidableEq M']
         MuSig2EUF.Probability.badBound qS qS' qH n :=
   MuSig2EUF.Security.euf_cma_aomdl secp256k1 qS qS' qH adv hS hS' hH
 
+open OracleComp GroupModel.Interaction in
+/-- **Nested MuSig2 on secp256k1 is EUF-CMA secure under interactive `(2 * qS)`-AOMDL**
+for signing trees of depth at most `capD`, against algebraic adversaries in the
+Algebraic Group Model + Random Oracle Model. Corresponds to Theorem 2 of ePrint
+2026/223 with root-key-list freshness (`RootFresh`) as the win condition. This
+corrects Fig. 1 (p. 13) exact-tree freshness, which admits a trivial depth-`≥ 2` attack. -/
+theorem secp256k1_nested_euf_cma_aomdl {M' : Type} [DecidableEq M']
+    (qS qS' qH capD capK : ℕ)
+    (adv : NestedEUF.AlgebraicNestedAdversary n Point M')
+    (hS : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.isSignQuery q = true) qS)
+    (hS' : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.isSignPrimeQuery q = true) qS')
+    (hH : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.isRoQuery q = true) qH)
+    (hEnv : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.Probability.queryEnvelopeOK capD capK q = false) 0)
+    (hForgeEnv : ∀ pk1 out, out ∈ support (adv.main (AGM.initial secp256k1.G pk1)) →
+      out.value.data.2.2.length ≤ capD ∧ ∀ k ∈ out.value.data.2.2, k ≤ capK) :
+    NestedEUF.nestedAdvantage secp256k1 adv.toNestedAdversary ≤
+      AOMDL.interactiveAdvantage secp256k1
+        (NestedEUF.Reduction.agmReduction secp256k1 qS adv) +
+        NestedEUF.Probability.badBound qS qS' qH capD capK n :=
+  NestedEUF.Security.nested_euf_cma_aomdl secp256k1 qS qS' qH capD capK adv
+    hS hS' hH hEnv hForgeEnv
+
 /-- Nested Phase B depth-1 honest root win (flat collapse; legacy correctness). -/
 theorem secp256k1_nested_depth1_honest_win (aggCoef : List Point → Point → ZMod n)
     (nonceCoef : Point → Point → F → M → ZMod n) (secs : List (SecSigner n))
@@ -304,6 +331,8 @@ end Taproot
 #print axioms Taproot.secp256k1_musig2_simulate_sign
 #print axioms Taproot.MuSig2EUF.Security.euf_cma_aomdl
 #print axioms Taproot.secp256k1_musig2_euf_cma_aomdl
+#print axioms Taproot.NestedEUF.Security.nested_euf_cma_aomdl
+#print axioms Taproot.secp256k1_nested_euf_cma_aomdl
 #print axioms Taproot.secp256k1_nested_depth1_honest_win
 #print axioms Taproot.secp256k1_dlc_settle_keyPath
 #print axioms Taproot.secp256k1_euf_cma
