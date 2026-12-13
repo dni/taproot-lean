@@ -4,7 +4,7 @@ import Taproot.NestedMuSig2
 open OracleComp OracleSpec GroupModel.Interaction
 
 /-!
-# NestedMuSig2 EUF-CMA game (eprint 2026/223, Fig. 1) with ν = 2
+# NestedMuSig2 EUF-CMA game (ePrint 2026/223 Fig. 1; RootFresh win) with ν = 2
 
 Executable EUF-CMA game for NestedMuSig2 with **ν = 2**, one honest signer and a
 cosigner tree controlled by the adversary, sealed behind `OracleSpec` and
@@ -408,17 +408,22 @@ noncomputable def nestedHandler :
         let res ← oracleSign'' C sid
         pure (plainReply res)
 
-/-! ## Win condition (Fig. 1) and sealed EUF-CMA experiment -/
+/-! ## Win condition (Fig. 1 with RootFresh) and sealed EUF-CMA experiment -/
 
 /-- Aggregate points `Q_d = KeyAgg(L_d)` of every level; `none` if some level aggregates
 to the point at infinity. -/
 def levelAggs (aggCoef : List E → E → ZMod n) (Ls : List (List E)) : Option (List E) :=
   Ls.mapM fun L => (keyAgg aggCoef L).map (·.Q)
 
-/-- Root-key-list freshness for message `m`: no completed signed tree in `Q` has root
-equal to `L₀`. Matches the `hnotSignedRoot` / `hFreshRoot` shape used by extract and the
-depth-`≤ 2` Security bridge (`tree.head? ≠ levels.head?`). Fig. 1 win still requires
-exact-tree freshness `(levels, m) ∉ Q`; this is the stronger root-level predicate. -/
+/-- Root-key-list freshness for message `m`. No completed signed tree in `Q` has root
+equal to `L₀`. This is the nested EUF win freshness (bug fix for ePrint 2026/223
+Fig. 1 (p. 13) exact-tree check, which admits a trivial depth-`≥ 2` attack). Matches the
+`hnotSignedRoot` / former `hFreshRoot` extract shape.
+
+Modeling residual. Freshness compares root key lists, not `KeyAgg` of those lists.
+`Ver` checks under the root aggregate key, so distinct root lists that collide under
+`KeyAgg` can still look fresh here. That case is expected to fall under RO collision
+or bad events, and is not ruled out by this predicate alone. -/
 def RootFresh (Q : List (List (List E) × M)) (m : M) (L₀ : Option (List E)) : Prop :=
   ∀ tree, (tree, m) ∈ Q → tree.head? ≠ L₀
 
@@ -428,13 +433,15 @@ omit [Fact n.Prime] [AddCommGroup E] [DecidableEq E] [DecidableEq X] [DecidableE
     RootFresh Q m L₀ ↔ ∀ tree, (tree, m) ∈ Q → tree.head? ≠ L₀ :=
   Iff.rfl
 
-/-- Executable Fig. 1 win check: valid tree (`pk*` at the deepest level, each level's
-aggregate in the level above), freshness, and BIP340 verification under the root key. -/
+/-- Executable nested EUF win check: valid tree (`pk*` at the deepest level, each level's
+aggregate in the level above), root-key-list freshness, and BIP340 verification under
+the root key. -/
 def nestedWinBool (challenge : X → X → M → ZMod n)
     (aggCoef : List E → E → ZMod n) (pk1 : E) (Q : List (List (List E) × M))
     (f : NForge n E M) : Bool :=
   decide (0 < f.levels.length) && decide (∀ L ∈ f.levels, L.length < n) &&
-    decide (f.R ≠ 0) && decide ((f.levels, f.m) ∉ Q) &&
+    decide (f.R ≠ 0) &&
+    decide (∀ p ∈ Q, p.2 = f.m → p.1.head? ≠ f.levels.head?) &&
     match levelAggs aggCoef f.levels with
     | none => false
     | some Qs =>
@@ -444,22 +451,16 @@ def nestedWinBool (challenge : X → X → M → ZMod n)
         | none => false
         | some Q₀ => verify C challenge (C.x Q₀) f.m (C.x f.R, f.s)
 
-/-- Exact tree freshness from Fig. 1 win. A same message `Q` entry sharing the forge
-root cannot equal the forge tree itself. Pure win and `Q` fact. The root hypothesis is
-unused here and kept for the later bridge shape. -/
-theorem ne_levels_of_nestedWinBool_mem_Q
+/-- Win implies `RootFresh` on the forged message and root key list. -/
+theorem RootFresh_of_nestedWinBool
     (challenge : X → X → M → ZMod n) (aggCoef : List E → E → ZMod n)
     (pk1 : E) (Q : List (List (List E) × M)) (f : NForge n E M)
-    (tree : List (List E))
-    (hwin : nestedWinBool C challenge aggCoef pk1 Q f = true)
-    (hmem : (tree, f.m) ∈ Q)
-    (_hroot : tree.head? = f.levels.head?) :
-    tree ≠ f.levels := by
-  intro heq
-  subst heq
+    (hwin : nestedWinBool C challenge aggCoef pk1 Q f = true) :
+    RootFresh Q f.m f.levels.head? := by
   unfold nestedWinBool at hwin
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hwin
-  exact hwin.1.2 hmem
+  intro tree hmem
+  exact hwin.1.2 (tree, f.m) hmem rfl
 
 /-- Final verification step in the ROM: evaluates `Hagg` at every level and `Hsig` at
 the root, then `nestedWinBool`. -/
@@ -500,7 +501,7 @@ def AlgebraicNestedAdversary.toNestedAdversary {n : ℕ} {E M : Type} [AddCommGr
           liftM ((plainSpec (AGM.Group n E) (Request M) (Reply n M)).query q)⟩)
         (adv.main input)
 
-/-- Fig. 1 nested EUF-CMA experiment via `simulateQ`. -/
+/-- Nested EUF-CMA experiment via `simulateQ` (Fig. 1 with RootFresh win). -/
 noncomputable def nestedCmaExperiment (adv : NestedAdversary n E M) : ProbComp Bool := do
   let sk1 ← ($ᵗ (ZMod n) : ProbComp (ZMod n))
   let pk1 := C.mulG sk1

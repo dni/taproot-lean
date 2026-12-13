@@ -57,13 +57,22 @@ theorem nestedWinBool_single (challenge : X → X → M → ZMod n)
   cases h : keyAgg aggCoef L with
   | none => simp
   | some ctx =>
-    have hmem : (([L], m) ∈ Q.map fun p => ([p.1], p.2)) ↔ (L, m) ∈ Q := by
-      simp
-    by_cases hQ : (L, m) ∈ Q <;> simp [hQ, hmem] <;>
-      (rw [Bool.eq_iff_iff]
-       simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
-       simp only [decide_eq_false_iff_not]
-       tauto)
+    have hmem : (∀ p ∈ Q.map (fun p => ([p.1], p.2)),
+        p.2 = m → p.1.head? ≠ some L) ↔ (L, m) ∉ Q := by
+      constructor
+      · intro h hIn
+        exact h ([L], m) (List.mem_map.mpr ⟨(L, m), hIn, rfl⟩) rfl rfl
+      · intro hNot p hp hpm hhead
+        obtain ⟨⟨L', m'⟩, hIn, rfl⟩ := List.mem_map.mp hp
+        simp only [List.head?_cons, Option.some.injEq] at hhead
+        subst hpm hhead
+        exact hNot hIn
+    rw [Bool.eq_iff_iff]
+    simp only [h, Option.map_some, List.length_singleton, Nat.zero_lt_succ, decide_true,
+      Bool.true_and, List.mem_singleton, forall_eq, List.tail_cons, List.zip_nil_right,
+      List.all_nil, Bool.and_true, List.head?_cons, Bool.and_eq_true, decide_eq_true_eq,
+      Bool.not_eq_true', decide_eq_false_iff_not, hmem]
+    tauto
 
 omit [DecidableEq E] [DecidableEq X] in
 /-- With `bCheck = b`, `cCheck = e * a`, `aProd = a`, nested partial signing is flat
