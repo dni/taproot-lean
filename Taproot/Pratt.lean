@@ -1,4 +1,5 @@
-import Mathlib
+import Mathlib.NumberTheory.LucasPrimality
+import Mathlib.Data.ZMod.Basic
 
 /-!
 # Pratt primality certificates

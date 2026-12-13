@@ -4,7 +4,7 @@ Machine-checked proofs, in [Lean 4](https://lean-lang.org) with [Mathlib](https:
 
 - Schnorr signatures (BIP340)
 - Taproot outputs (BIP341)
-- MuSig2 multi-signatures (BIP327)
+- MuSig2 multi-signatures (BIP327), including Nested MuSig2 EUF-CMA
 - Bech32m addresses (BIP350)
 - Discreet Log Contracts (DLCs) built on top of them
 
@@ -32,7 +32,7 @@ Assumptions: the seed hash and the CSPRNG are idealized as a random oracle; ever
 
 ## What is proven
 
-Unless stated otherwise, every result holds for **all** choices of the tagged hash functions. Hashes are modelled as arbitrary functions, so no property of SHA-256 is assumed. Where a result needs a hash to be collision-free, that is an explicit hypothesis. Most results are *correctness* properties: when the parties follow the protocol, everything verifies. The *binding* and *extraction* results go further: they hold for arbitrary, possibly malicious, inputs. Unforgeability itself is not covered (see [Limitations](#limitations)).
+Unless stated otherwise, every result holds for **all** choices of the tagged hash functions. Hashes are modelled as arbitrary functions, so no property of SHA-256 is assumed. Where a result needs a hash to be collision-free, that is an explicit hypothesis. Most results are *correctness* properties: when the parties follow the protocol, everything verifies. The *binding* and *extraction* results go further: they hold for arbitrary, possibly malicious, inputs. Unforgeability is proven for BIP340, flat MuSig2 (`ν = 2`), and Nested MuSig2 (depth `≤ capD`); see [Limitations](#limitations) for what remains open.
 
 ### BIP340: Schnorr signatures — `Taproot/BIP340.lean`
 | Theorem | Statement |
@@ -111,6 +111,16 @@ Proof idea (incremental): cut the winning batch after its last invalid signature
 | `verify_honest` | MuSig2 correctness for honest signers. |
 | `outputKey_eq_applyTweak` | Applying the Taproot tweak as a MuSig2 x-only tweak gives exactly the BIP341 output key. |
 
+### Nested MuSig2 EUF-CMA — `Taproot/NestedEUF/`
+
+Concurrent Nested MuSig2 (`ν = 2`) unforgeability under interactive `(2·qS)`-AOMDL in AGM+ROM, for signing trees of depth at most `capD` (Theorem 2 of ePrint 2026/223). The win condition is root-key-list freshness (`RootFresh`), not exact-tree matching.
+
+| Theorem | Statement |
+|---|---|
+| `nested_euf_cma_aomdl` | Nested EUF-CMA advantage ≤ interactive AOMDL advantage of the AGM reduction plus `badBound` (envelope depth `capD`, per-level key bound `capK`). |
+| `nested_euf_cma_aomdl_depth_one` | The same bound specialized to depth `1`. |
+| `secp256k1_nested_euf_cma_aomdl` | Both bounds on secp256k1. |
+
 ### Discreet Log Contracts — `Taproot/DLC.lean`, `Taproot/DLCNumeric.lean`, `Taproot/MuSig2.lean`
 | Theorem | Statement |
 |---|---|
@@ -168,13 +178,15 @@ The official test vectors run against the same definitions the theorems are abou
 | Generic results (batch verification, numeric DLC decomposition) | Standard axioms only. They hold for any curve satisfying the interface. |
 | Batch verification in the random oracle model (`batch_indexed_sound`, `batch_incremental_sound`, `batch_indexed_grind`) | Standard axioms only; the secp256k1 versions add `n·G = 0`. |
 | BIP340 EUF-CMA (`secp256k1_euf_cma`, `secp256k1_euf_cma_dlog`) | Standard axioms plus `n·G = 0`. VCVio's forking lemma and Fiat-Shamir reduction are fully proven (no `sorry`, no extra axioms). |
+| MuSig2 EUF-CMA under interactive AOMDL (`secp256k1_musig2_euf_cma_aomdl`) | Standard axioms plus `n·G = 0`. No `sorry`, no extra axioms. |
+| Nested MuSig2 EUF-CMA under interactive AOMDL (`secp256k1_nested_euf_cma_aomdl`) | Standard axioms plus `n·G = 0`. The abstract `NestedEUF.Security.nested_euf_cma_aomdl` uses standard axioms only. No `sorry`, no extra axioms. |
 | BIP340 test vectors | Additionally use `native_decide` to run the vectors. |
 
 `native_decide` trusts Lean's compiler in addition to its kernel. Every other computation, including all primality certificates, is checked by the kernel.
 
 ## Limitations
 
-- **Unforgeability is proven only for BIP340 signatures**, as a reduction in the random oracle model (`euf_cma`). Its hardness assumption, discrete log on secp256k1, can't be proven, and the reduction's bound is the textbook Pointcheval-Stern one, which loses a factor of roughly `qH`. MuSig2, adaptor signatures and DLCs have no security reductions here. For example, nothing proves that a counterparty can't complete a DLC transaction for an outcome the oracle didn't attest by some means other than the attestation. What *is* proven about adversarial inputs: the robustness results (`verify_adapt`, `extract_of_verify`, `verify_aggregate`), the building blocks of security proofs (non-malleability, special soundness), batch-verification soundness against an adaptive attacker in the random oracle model, and the binding results under explicit collision-freeness hypotheses (script-tree binding, outcome binding).
+- **Unforgeability.** BIP340 EUF-CMA is a random-oracle reduction (`euf_cma`). Its hardness assumption, discrete log on secp256k1, can't be proven, and the reduction's bound is the textbook Pointcheval-Stern one, which loses a factor of roughly `qH`. Flat MuSig2 (`ν = 2`) EUF-CMA is proven against algebraic adversaries in the algebraic group model plus random oracle model, as a reduction to interactive `(2·qS)`-AOMDL with an additive `O(q³/n)` loss (`secp256k1_musig2_euf_cma_aomdl`, Theorem 2 of ePrint 2020/1261). Nested MuSig2 EUF-CMA for signing trees of depth at most `capD` is proven the same way (`secp256k1_nested_euf_cma_aomdl`, Theorem 2 of ePrint 2026/223), with root-key-list freshness as the win condition; the envelope and forge hypotheses bound tree depth and per-level key counts. `RootFresh` compares root key lists, not equality of `KeyAgg` on those lists, so a `KeyAgg` collision between distinct roots is outside the win predicate (expected under RO collision / bad events, not proven there). In all AOMDL results, the AOMDL hardness assumption itself and the algebraic-group and random-oracle idealizations are not proven. The older restricted single-signer atom and concurrent-one-session collapse remain in `AOMDL.lean` / `AGM.lean` / `MuSig2Security.lean`. `NestedMuSig2Security.lean` keeps a legacy depth-1 correctness bridge only; the EUF proof path is `Taproot/NestedEUF/`. Paper Theorem 1 (higher `ν` in the ROM) and Merkle-nested variants are out of scope. Adaptor signatures and DLCs have no security reductions here. For example, nothing proves that a counterparty can't complete a DLC transaction for an outcome the oracle didn't attest by some means other than the attestation. What *is* proven about adversarial inputs: the robustness results (`verify_adapt`, `extract_of_verify`, `verify_aggregate`), the building blocks of security proofs (non-malleability, special soundness), batch-verification soundness against an adaptive attacker in the random oracle model, and the binding results under explicit collision-freeness hypotheses (script-tree binding, outcome binding).
 - **Abstractions.** Hashes are arbitrary functions, transactions are reduced to the signed message, Bitcoin Script is not executed (the 2-of-2 leaf is modelled by what it checks), and byte encodings are left out except in the test-vector files. BIP340's range checks become types (`ZMod n`).
 - **Group order.** Proving that secp256k1 has exactly `n` points (cofactor 1) needs point counting, which isn't done. So the MuSig2 results assume the public keys are multiples of `G`, and batch verification assumes `n·P = 0` for every point (`Curve.PrimeOrder`). Both hold for secp256k1.
 - **MuSig2 details.** The aggregate nonce is assumed non-infinite (the honest case). BIP327's byte-level details (`GetSecondKey`, the key-sorting conventions, nonce generation) are part of the abstract hash functions.
@@ -208,9 +220,20 @@ Taproot/
   DLC.lean            oracle attestations, Schnorr adaptor signatures, outcome binding,
                       script-path settlement
   DLCNumeric.lean     numeric outcomes: digit-prefix CET decomposition and settlement
-  MuSig2.lean         BIP327 MuSig2, MuSig2 adaptor signatures, key-path DLC settlement
-  Secp256k1.lean      the concrete curve, built on Mathlib's elliptic curves
-  Pratt.lean          kernel-checked Pratt primality certificates
+  MuSig2.lean              BIP327 MuSig2, MuSig2 adaptor signatures, key-path DLC settlement
+  NestedMuSig2.lean        NestedMuSig2 Phase A correctness / robustness
+  AOMDL.lean               algebraic one-more discrete log (batch game)
+  AGM.lean                 ν = 2 AGM modeling lock for MuSig2 EUF
+  MuSig2Security.lean      flat MuSig2 EUF games + restricted theorems
+  MuSig2EUF.lean, MuSig2EUF/
+                           flat MuSig2 EUF-CMA under interactive AOMDL (Theorem 2):
+                           reduction, erasure bridge, bad-event bound, final theorem
+  NestedEUF/               Nested MuSig2 EUF-CMA under interactive AOMDL
+                           (ePrint 2026/223 Theorem 2): game, reduction, extract,
+                           bad-event bound, Security theorem at depth `≤ capD`
+  NestedMuSig2Security.lean legacy depth-1 nested correctness bridge
+  Secp256k1.lean           the concrete curve, built on Mathlib's elliptic curves
+  Pratt.lean               kernel-checked Pratt primality certificates
   Primes.lean         primality of p and n (generated by scripts/gen_primes.gp)
   BIP340Vectors.lean  SHA-256, byte-level BIP340, official test vectors
   BIP350.lean         Bech32/Bech32m checksum and error-detection theorems
@@ -227,4 +250,6 @@ Taproot/
 - [sipa/bips#219](https://github.com/sipa/bips/issues/219), [sipa/bips#222](https://github.com/sipa/bips/pull/222): reducing BIP340 batch randomizers to 128 bits
 - [DLC specifications](https://github.com/discreetlogcontracts/dlcspecs)
 - Pointcheval, Stern: [Security Arguments for Digital Signatures and Blind Signatures](https://www.di.ens.fr/david.pointcheval/Documents/Papers/2000_joc.pdf) (J. Cryptology, 2000)
+- Nick, Ruffing, Seurin: [MuSig2: Simple Two-Round Schnorr Multi-Signatures](https://eprint.iacr.org/2020/1261) (ePrint 2020/1261)
+- [Nested MuSig2](https://eprint.iacr.org/2026/223) (ePrint 2026/223), Theorem 2
 - [VCVio](https://github.com/Verified-zkEVM/VCV-io): formally verified cryptography proofs in Lean 4

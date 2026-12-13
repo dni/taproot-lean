@@ -1,4 +1,5 @@
 import Taproot.Pratt
+import Mathlib.Tactic.NormNum.Prime
 
 /-!
 # Primality of the secp256k1 field size `p` and group order `n`

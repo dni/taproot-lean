@@ -1,4 +1,11 @@
 import Taproot.MuSig2
+import Taproot.MuSig2Security
+import Taproot.MuSig2EUF
+import Taproot.MuSig2EUF.Security
+import Taproot.NestedEUF.Security
+import Taproot.NestedMuSig2Security
+import Taproot.AOMDL
+import Taproot.AGM
 import Taproot.BIP340Props
 import Taproot.BIP340Security
 import Taproot.BIP340Batch
@@ -16,9 +23,9 @@ Each holds for **every** choice of the tagged hash functions.
 
 namespace Taproot
 
-open Secp256k1 BIP340 BIP341 DLC MuSig2
+open Secp256k1 BIP340 BIP341 DLC MuSig2 MuSig2Security MuSig2EUF NestedMuSig2Security AGM
 
-variable {M : Type*} (challenge : F → F → M → ZMod n) (nonce : ZMod n → F → M → ZMod n)
+variable {M : Type} (challenge : F → F → M → ZMod n) (nonce : ZMod n → F → M → ZMod n)
 
 /-- BIP340: every Schnorr signature made with `sk` verifies under `sk`'s public key. -/
 theorem secp256k1_schnorr_correct {sk : ZMod n} {m : M} {pk : F} {sig : F × ZMod n}
@@ -177,6 +184,94 @@ theorem secp256k1_dlc_wrong_outcome {osk : ZMod n} {opk r pk : F} {m m' msg : M}
     verify secp256k1 challenge pk msg (adapt secp256k1 ps s) = false :=
   verify_adapt_wrong_outcome secp256k1 challenge hopk hS hpre hatt hne
 
+/-- MuSig2 EUF scaffolding: ν = 2 AGM modeling lock. -/
+theorem secp256k1_musig2_euf_agm_lock :
+    AGM.nonceCount = 2 ∧ AGM.model = .algebraicGroup :=
+  MuSig2Security.uses_agm_nu_two
+
+/-- Concurrent MuSig2 EUF with one session collapses to sequential win. -/
+theorem secp256k1_musig2_concurrent_one_session {M' : Type}
+    (challenge' : F → F → M' → ZMod n) (ctx : KeyAggCtx n Point) (signed : List M')
+    (f : MuSig2Security.Forge n F M') :
+    MuSig2Security.concurrentWin secp256k1 challenge' ctx signed 1 1 f ↔
+      MuSig2Security.sequentialWin secp256k1 challenge' ctx signed f :=
+  MuSig2Security.concurrent_sessionsUsed_one_iff secp256k1 challenge' ctx signed f
+
+open OracleComp in
+/-- Concurrent MuSig2 EUF → AOMDL: honest partial signatures are AOMDL `DLog`
+answers for the ν = 2 simulation representation. -/
+theorem secp256k1_musig2_simulate_sign (aggCoef : List Point → Point → ZMod n)
+    (ctx : KeyAggCtx n Point) (pks : List Point) (sess : Session n Point)
+    (sec : SecSigner n) :
+    (MuSig2EUF.Reduction.partialSignRep sess (aggCoef pks (secp256k1.mulG sec.sk))
+      (gOf secp256k1 ctx) ctx.gacc (secp256k1.hasEvenY sess.R)).dlog
+      [sec.sk, sec.k₁, sec.k₂] =
+      partialSign secp256k1 aggCoef ctx pks sess sec :=
+  MuSig2EUF.Reduction.simulate_sign_dlog_eq secp256k1 aggCoef ctx pks sess sec
+
+open OracleComp GroupModel.Interaction in
+/-- **MuSig2 (`ν = 2`) on secp256k1 is EUF-CMA secure under interactive `(2 * qS)`-AOMDL**
+in the Algebraic Group Model + Random Oracle Model (Theorem 2 of Nick, Ruffing,
+Seurin, ePrint 2020/1261, pp. 29–35). -/
+theorem secp256k1_musig2_euf_cma_aomdl {M' : Type} [DecidableEq M']
+    (qS qS' qH : ℕ) (adv : MuSig2EUF.AlgebraicEufAdversary n Point M')
+    (hS : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => MuSig2EUF.isSignQuery q = true) qS)
+    (hS' : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => MuSig2EUF.isSignPrimeQuery q = true) qS')
+    (hH : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => MuSig2EUF.isRoQuery q = true) qH) :
+    MuSig2EUF.eufAdvantage secp256k1 adv.toEufAdversary ≤
+      AOMDL.interactiveAdvantage secp256k1
+        (MuSig2EUF.Reduction.agmReduction secp256k1 qS adv) +
+        MuSig2EUF.Probability.badBound qS qS' qH n :=
+  MuSig2EUF.Security.euf_cma_aomdl secp256k1 qS qS' qH adv hS hS' hH
+
+open OracleComp GroupModel.Interaction in
+/-- **Nested MuSig2 on secp256k1 is EUF-CMA secure under interactive `(2 * qS)`-AOMDL**
+for signing trees of depth at most `capD`, against algebraic adversaries in the
+Algebraic Group Model + Random Oracle Model. Corresponds to Theorem 2 of ePrint
+2026/223 with root-key-list freshness (`RootFresh`) as the win condition. This
+corrects Fig. 1 (p. 13) exact-tree freshness, which admits a trivial depth-`≥ 2` attack. -/
+theorem secp256k1_nested_euf_cma_aomdl {M' : Type} [DecidableEq M']
+    (qS qS' qH capD capK : ℕ)
+    (adv : NestedEUF.AlgebraicNestedAdversary n Point M')
+    (hS : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.isSignQuery q = true) qS)
+    (hS' : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.isSignPrimeQuery q = true) qS')
+    (hH : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.isRoQuery q = true) qH)
+    (hEnv : ∀ pk1, IsQueryBoundP (adv.main (AGM.initial secp256k1.G pk1))
+      (fun q => NestedEUF.Probability.queryEnvelopeOK capD capK q = false) 0)
+    (hForgeEnv : ∀ pk1 out, out ∈ support (adv.main (AGM.initial secp256k1.G pk1)) →
+      out.value.data.2.2.length ≤ capD ∧ ∀ k ∈ out.value.data.2.2, k ≤ capK) :
+    NestedEUF.nestedAdvantage secp256k1 adv.toNestedAdversary ≤
+      AOMDL.interactiveAdvantage secp256k1
+        (NestedEUF.Reduction.agmReduction secp256k1 qS adv) +
+        NestedEUF.Probability.badBound qS qS' qH capD capK n :=
+  NestedEUF.Security.nested_euf_cma_aomdl secp256k1 qS qS' qH capD capK adv
+    hS hS' hH hEnv hForgeEnv
+
+/-- Nested Phase B depth-1 honest root win (flat collapse; legacy correctness). -/
+theorem secp256k1_nested_depth1_honest_win (aggCoef : List Point → Point → ZMod n)
+    (nonceCoef : Point → Point → F → M → ZMod n) (secs : List (SecSigner n))
+    (tweaks : List (ZMod n × Bool)) {ctx₀ ctx : KeyAggCtx n Point}
+    (h₀ : keyAgg aggCoef (secs.map fun s => secp256k1.mulG s.sk) = some ctx₀)
+    (h : applyTweaks secp256k1 ctx₀ tweaks = some ctx) (m : M)
+    (hR : aggNonce (secs.map (SecSigner.pub secp256k1))
+      (session secp256k1 nonceCoef challenge ctx
+        (secs.map (SecSigner.pub secp256k1)) 0 m).b 0 ≠ 0) :
+    let sess := session secp256k1 nonceCoef challenge ctx
+      (secs.map (SecSigner.pub secp256k1)) 0 m
+    let psigs := secs.map (partialSign secp256k1 aggCoef ctx
+      (secs.map fun s => secp256k1.mulG s.sk) sess)
+    let sig := partialSigAgg secp256k1 ctx sess psigs
+    NestedMuSig2Security.nestedWin secp256k1 challenge ctx []
+      ⟨m, (secp256k1.x sig.R, sig.s)⟩ :=
+  NestedMuSig2Security.nested_depth1_honest_win secp256k1 aggCoef nonceCoef challenge
+    secs tweaks h₀ h m hR
+
 open OracleComp in
 /-- **BIP340 on secp256k1 is EUF-CMA secure in the random oracle model**,
 assuming key recovery for random public keys is hard: from any forger with
@@ -231,6 +326,14 @@ end Taproot
 #print axioms Taproot.secp256k1_adaptor_extract
 #print axioms Taproot.secp256k1_oracle_nonce_reuse
 #print axioms Taproot.secp256k1_musig2_sound
+#print axioms Taproot.secp256k1_musig2_euf_agm_lock
+#print axioms Taproot.secp256k1_musig2_concurrent_one_session
+#print axioms Taproot.secp256k1_musig2_simulate_sign
+#print axioms Taproot.MuSig2EUF.Security.euf_cma_aomdl
+#print axioms Taproot.secp256k1_musig2_euf_cma_aomdl
+#print axioms Taproot.NestedEUF.Security.nested_euf_cma_aomdl
+#print axioms Taproot.secp256k1_nested_euf_cma_aomdl
+#print axioms Taproot.secp256k1_nested_depth1_honest_win
 #print axioms Taproot.secp256k1_dlc_settle_keyPath
 #print axioms Taproot.secp256k1_euf_cma
 #print axioms Taproot.secp256k1_euf_cma_dlog
